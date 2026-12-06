@@ -26,13 +26,15 @@ function showEvidence(result){
   const line=value=>typeof value==='string'?value.replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').replace(/\s+/g,' ').trim():'';
   const sources=Array.isArray(result.retrieved_context)?result.retrieved_context:[];
   const citations=Array.isArray(result.citations)?result.citations:[];
-  console.log('\nRetrieved sources (not independently verified):');
+  const isCited=source=>citations.some(c=>c&&((source?.id&&c.source_id===source.id)||(source?.url&&c.url===source.url)));
+  const citedCount=sources.filter(isCited).length;
+  console.log(`\nEvidence for this answer — ${citedCount} of ${sources.length} retrieved sources cited (not independently verified):`);
   if(!sources.length)console.log('  No retrieved sources were returned.');
   for(const [index,source]of sources.entries()){
     const url=line(source?.url);
     let link;try{const parsed=new URL(url);if(['https:','http:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password)link=url;}catch{}
-    const cited=citations.some(c=>c&&((source?.id&&c.source_id===source.id)||(url&&c.url===source?.url)));
-    console.log(`  ${index+1}. ${line(source?.title)||line(source?.id)||'Untitled source'}${cited?' (listed in answer citations)':''}`);
+    const cited=isCited(source);
+    console.log(`  ${index+1}. [${line(source?.id)||'no id'}] ${line(source?.title)||'Untitled source'} — ${cited?'CITED in answer':'retrieved, not cited'}`);
     console.log('     '+(link||'Resource link unavailable'));
     const excerpt=line(source?.text);
     if(excerpt)console.log('     '+(excerpt.length>280?excerpt.slice(0,280)+'...':excerpt));
@@ -65,6 +67,18 @@ async function runQuestion(question) {
   console.log(result.answer);
   showEvidence(result);
   console.log('\nSaved actual trace: artifacts/checkpoint-0/' + filename);
+  return result;
+}
+function summarize(rows){
+  // Observation only: no judges or SME labels have been applied.
+  console.log('\nCheckpoint 0 summary (observations, not eval scores):');
+  for(const [question,result] of rows){
+    const sources=Array.isArray(result.retrieved_context)?result.retrieved_context:[];
+    const citations=Array.isArray(result.citations)?result.citations:[];
+    const cited=sources.filter(s=>citations.some(c=>c&&((s?.id&&c.source_id===s.id)||(s?.url&&c.url===s.url)))).length;
+    const ms=Number.isFinite(result.total_latency_ms)?(result.total_latency_ms/1000).toFixed(2)+' s':'n/a';
+    console.log(`  - ${question}\n      cited ${cited} of ${sources.length} retrieved · ${ms} · ${result.usage?.input_tokens??'n/a'} in / ${result.usage?.output_tokens??'n/a'} out`);
+  }
 }
 try{
   if(command==='connect'){
@@ -93,10 +107,12 @@ try{
       'How does a query become a search vector?',
       'Why does O(1) lookup not solve RAM capacity limits?',
     ];
+    const rows = [];
     for (const [index, question] of questions.entries()) {
       console.log(`\nQuestion ${index + 1}/${questions.length} — ${question}`);
-      await runQuestion(question);
+      rows.push([question, await runQuestion(question)]);
     }
+    summarize(rows);
     console.log('\nCheckpoint 0 complete. Three answers and traces saved. Review them before starting checkpoint 1.');
   }else if(command==='ask'){
     if(!args.length)throw new Error('Usage: node tools/lab.mjs ask "Your question"');
